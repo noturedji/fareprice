@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+<title>edji gwapo</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css" />
+<style>
+/* General styles */
+body { font-family: Poppins,sans-serif; background:#fbf8f3; margin:0; padding:0; }
+.container {
+  width: 100%;
+  max-width: 400px; /* iPhone 12 width ~390px */
+  margin: 10px auto;
+  padding: 12px;
+  background:#fff;
+  border-radius:12px;
+  box-shadow:0 6px 20px rgba(0,0,0,0.1);
+}
+h2 { text-align:center; margin-bottom:12px; font-size:1.2rem; }
+.input-group { margin-bottom:12px; position:relative; }
+input {
+  width:100%;
+  padding:12px;
+  border-radius:8px;
+  border:1px solid #ccc;
+  font-size:1rem;
+}
+#map { height:300px; border-radius:10px; margin-bottom:10px; }
+.result { padding:10px; background:#f1eee9; border-radius:8px; font-size:0.95rem; margin-bottom:10px; }
+.result strong { color:#2f2f2f; }
+.clear-btn {
+  width:100%;
+  padding:12px;
+  background:#b89765;
+  border:none;
+  color:#fff;
+  font-size:1rem;
+  border-radius:8px;
+  cursor:pointer;
+}
+/* Search dropdown */
+.results-dropdown {
+  position:absolute;
+  background:#fff;
+  width:100%;
+  max-height:150px;
+  overflow-y:auto;
+  border:1px solid #ccc;
+  border-radius:6px;
+  z-index:1000;
+}
+.results-dropdown div {
+  padding:10px;
+  font-size:0.95rem;
+  cursor:pointer;
+}
+.results-dropdown div:hover { background:#f3f3f3; }
+/* Small screens adjustments */
+@media (max-width:400px){
+  #map { height:250px; }
+  input { padding:10px; font-size:0.9rem; }
+  .clear-btn { padding:10px; font-size:0.95rem; }
+}
+</style>
+</head>
+<body>
+<div class="container">
+<h2>edji gwapo</h2>
+
+<div class="input-group">
+<input id="fromInput" placeholder="From location" autocomplete="off">
+<div id="fromResults" class="results-dropdown"></div>
+</div>
+
+<div class="input-group">
+<input id="toInput" placeholder="To destination" autocomplete="off">
+<div id="toResults" class="results-dropdown"></div>
+</div>
+
+<div id="map"></div>
+
+<div class="result">
+Distance: <strong><span id="distance">0</span> km</strong><br>
+Fare (6-seater): <strong>₱<span id="fare">0</span></strong>
+</div>
+
+<button class="clear-btn" onclick="clearPins()">Clear Pins</button>
+</div>
+
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+<script>
+const API_KEY = "63ae55d45024448f8924e220f0867e84";
+const BASE_FARE = 55;
+const RATE_PER_KM = 17;
+const SEATER_MULTIPLIER = 1.3;
+
+let fromMarker=null, toMarker=null, routeLine=null;
+
+const map = L.map("map",{doubleClickZoom:false}).setView([10.6765,122.9516],13);
+L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",{ attribution:"© OpenStreetMap" }).addTo(map);
+
+// Double-click to pin
+map.on("dblclick", e=>{
+  if(!fromMarker) setFrom(e.latlng);
+  else if(!toMarker) setTo(e.latlng);
+});
+
+// Marker functions
+function setFrom(latlng){
+  if(fromMarker) map.removeLayer(fromMarker);
+  fromMarker = createMarker(latlng,"From");
+  document.getElementById("fromInput").value = `${latlng.lat.toFixed(5)}, ${latlng.lng.toFixed(5)}`;
+  calculateRoute();
+}
+function setTo(latlng){
+  if(toMarker) map.removeLayer(toMarker);
+  toMarker = createMarker(latlng,"To");
+  document.getElementById("toInput").value = `${latlng.lat.toFixed(5)}, ${latlng.lng.toFixed(5)}`;
+  calculateRoute();
+}
+function createMarker(latlng,label){
+  const marker = L.marker(latlng,{draggable:true}).addTo(map);
+  marker.bindPopup(`${label} <br><button onclick="removeMarker('${label}')">❌ Remove</button>`);
+  marker.on("dragend",()=>{
+    if(label==="From") document.getElementById("fromInput").value = `${marker.getLatLng().lat.toFixed(5)}, ${marker.getLatLng().lng.toFixed(5)}`;
+    else document.getElementById("toInput").value = `${marker.getLatLng().lat.toFixed(5)}, ${marker.getLatLng().lng.toFixed(5)}`;
+    calculateRoute();
+  });
+  return marker;
+}
+function removeMarker(type){
+  if(type==="From" && fromMarker){ map.removeLayer(fromMarker); fromMarker=null; document.getElementById("fromInput").value=""; }
+  if(type==="To" && toMarker){ map.removeLayer(toMarker); toMarker=null; document.getElementById("toInput").value=""; }
+  clearRoute();
+}
+
+// Clear route and pins
+function clearRoute(){ if(routeLine){ map.removeLayer(routeLine); routeLine=null; } }
+function clearPins(){
+  if(fromMarker) map.removeLayer(fromMarker);
+  if(toMarker) map.removeLayer(toMarker);
+  fromMarker=toMarker=routeLine=null;
+  document.getElementById("fromInput").value="";
+  document.getElementById("toInput").value="";
+  document.getElementById("distance").textContent="0";
+  document.getElementById("fare").textContent="0";
+}
+
+// Calculate route & fare
+async function calculateRoute(){
+  if(!fromMarker || !toMarker) return;
+  clearRoute();
+  const a = fromMarker.getLatLng();
+  const b = toMarker.getLatLng();
+  const url = `https://api.geoapify.com/v1/routing?waypoints=${a.lat},${a.lng}|${b.lat},${b.lng}&mode=drive&apiKey=${API_KEY}`;
+  try{
+    const res = await fetch(url);
+    const data = await res.json();
+    if(!data.features || data.features.length===0) return;
+    const route = data.features[0];
+    const km = route.properties.distance/1000;
+    document.getElementById("distance").textContent = km.toFixed(2);
+    const fare = BASE_FARE + km * RATE_PER_KM * SEATER_MULTIPLIER;
+    document.getElementById("fare").textContent = Math.round(fare);
+    routeLine = L.geoJSON(route).addTo(map);
+  }catch(err){ console.error(err); }
+}
+
+// Real-time search
+let debounceTimer;
+async function searchLocation(query,type){
+  clearTimeout(debounceTimer);
+  if(!query) return;
+  debounceTimer = setTimeout(async ()=>{
+    const url = `https://api.geoapify.com/v1/geocode/search?text=${query}, Negros Occidental&filter=countrycode:ph&limit=5&apiKey=${API_KEY}`;
+    try{
+      const res = await fetch(url);
+      const data = await res.json();
+      const box = document.getElementById(type+'Results');
+      box.innerHTML="";
+      if(!data.features) return;
+      data.features.forEach(p=>{
+        const div = document.createElement("div");
+        div.textContent = p.properties.formatted;
+        div.onclick = ()=>{
+          const latlng={lat:p.geometry.coordinates[1],lng:p.geometry.coordinates[0]};
+          if(type==="from") setFrom(latlng);
+          else setTo(latlng);
+          box.innerHTML="";
+        };
+        box.appendChild(div);
+      });
+    }catch(e){ console.error(e); }
+  },200);
+}
+
+document.getElementById("fromInput").addEventListener("input", e=>searchLocation(e.target.value,"from"));
+document.getElementById("toInput").addEventListener("input", e=>searchLocation(e.target.value,"to"));
+</script>
+</body>
+</html>
