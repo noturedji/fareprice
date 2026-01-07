@@ -12,10 +12,8 @@ body {
   font-family: Poppins, sans-serif;
   background:#fbf8f3;
   margin:0;
-  padding:0;
 }
 .container {
-  width:100%;
   max-width:400px;
   margin:10px auto;
   padding:12px;
@@ -23,20 +21,13 @@ body {
   border-radius:12px;
   box-shadow:0 6px 20px rgba(0,0,0,0.1);
 }
-h2 {
-  text-align:center;
-  font-size:1.2rem;
-}
-.input-group {
-  margin-bottom:10px;
-  position:relative;
-}
+h2 { text-align:center; font-size:1.2rem; }
+.input-group { margin-bottom:10px; position:relative; }
 input {
   width:100%;
   padding:12px;
   border-radius:8px;
   border:1px solid #ccc;
-  font-size:1rem;
 }
 #map {
   height:300px;
@@ -54,7 +45,6 @@ input {
   border:none;
   border-radius:8px;
   background:#ddd;
-  font-size:0.9rem;
 }
 .mode-buttons button.active {
   background:#b89765;
@@ -73,7 +63,6 @@ input {
   border:none;
   color:#fff;
   border-radius:8px;
-  font-size:1rem;
 }
 .results-dropdown {
   position:absolute;
@@ -89,9 +78,7 @@ input {
   padding:10px;
   cursor:pointer;
 }
-.results-dropdown div:hover {
-  background:#f3f3f3;
-}
+.results-dropdown div:hover { background:#f3f3f3; }
 </style>
 </head>
 
@@ -100,12 +87,12 @@ input {
 <h2>edji gwapo</h2>
 
 <div class="input-group">
-<input id="fromInput" placeholder="From location" autocomplete="off">
+<input id="fromInput" placeholder="From location (Negros Occidental)">
 <div id="fromResults" class="results-dropdown"></div>
 </div>
 
 <div class="input-group">
-<input id="toInput" placeholder="To destination" autocomplete="off">
+<input id="toInput" placeholder="To destination (Negros Occidental)">
 <div id="toResults" class="results-dropdown"></div>
 </div>
 
@@ -128,35 +115,44 @@ Fare (6-seater): <strong>₱<span id="fare">0</span></strong>
 
 <script>
 const API_KEY = "63ae55d45024448f8924e220f0867e84";
+
+/* NEGROS OCCIDENTAL BOUNDS */
+const NEGROS_BOUNDS = L.latLngBounds(
+  [9.80, 122.30],   // SW
+  [11.10, 123.30]   // NE
+);
+
 const BASE_FARE = 55;
 const RATE_PER_KM = 17;
 const SEATER_MULTIPLIER = 1.3;
 
-let fromMarker = null;
-let toMarker = null;
-let routeLine = null;
-let pinMode = "from";
+let fromMarker=null, toMarker=null, routeLine=null;
+let pinMode="from";
 
-const map = L.map("map").setView([10.6765, 122.9516], 13);
+const map = L.map("map", {
+  maxBounds: NEGROS_BOUNDS,
+  maxBoundsViscosity: 1.0
+}).setView([10.6765,122.9516],12);
 
-L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-  attribution: "© OpenStreetMap"
-}).addTo(map);
+L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png").addTo(map);
 
 /* MODE BUTTONS */
-document.getElementById("fromBtn").onclick = () => setMode("from");
-document.getElementById("toBtn").onclick = () => setMode("to");
+fromBtn.onclick = ()=>setMode("from");
+toBtn.onclick = ()=>setMode("to");
 
 function setMode(mode){
-  pinMode = mode;
-  document.getElementById("fromBtn").classList.toggle("active", mode==="from");
-  document.getElementById("toBtn").classList.toggle("active", mode==="to");
+  pinMode=mode;
+  fromBtn.classList.toggle("active",mode==="from");
+  toBtn.classList.toggle("active",mode==="to");
 }
 
-/* TAP MAP TO PLACE PIN */
+/* TAP MAP */
 map.on("click", e=>{
-  if(pinMode === "from") setFrom(e.latlng);
-  else setTo(e.latlng);
+  if(!NEGROS_BOUNDS.contains(e.latlng)){
+    alert("Pins are allowed only in Negros Occidental");
+    return;
+  }
+  pinMode==="from"?setFrom(e.latlng):setTo(e.latlng);
 });
 
 /* MARKERS */
@@ -175,8 +171,15 @@ function setTo(latlng){
 
 function createMarker(latlng,label){
   const marker = L.marker(latlng,{draggable:true}).addTo(map);
-  marker.bindPopup(`${label} location`);
-  marker.on("dragend", calculateRoute);
+  marker.bindPopup(label+" location");
+  marker.on("dragend",()=>{
+    if(!NEGROS_BOUNDS.contains(marker.getLatLng())){
+      alert("Marker must stay inside Negros Occidental");
+      map.removeLayer(marker);
+      label==="From"?fromMarker=null:toMarker=null;
+      clearRoute();
+    } else calculateRoute();
+  });
   return marker;
 }
 
@@ -185,51 +188,50 @@ function clearPins(){
   if(fromMarker) map.removeLayer(fromMarker);
   if(toMarker) map.removeLayer(toMarker);
   if(routeLine) map.removeLayer(routeLine);
-  fromMarker = toMarker = routeLine = null;
-  fromInput.value = toInput.value = "";
-  distance.textContent = fare.textContent = "0";
+  fromMarker=toMarker=routeLine=null;
+  fromInput.value=toInput.value="";
+  distance.textContent=fare.textContent="0";
 }
 
-/* ROUTE + FARE */
+/* ROUTE */
 async function calculateRoute(){
-  if(!fromMarker || !toMarker) return;
+  if(!fromMarker||!toMarker) return;
   if(routeLine) map.removeLayer(routeLine);
 
-  const a = fromMarker.getLatLng();
-  const b = toMarker.getLatLng();
+  const a=fromMarker.getLatLng();
+  const b=toMarker.getLatLng();
+  const url=`https://api.geoapify.com/v1/routing?waypoints=${a.lat},${a.lng}|${b.lat},${b.lng}&mode=drive&apiKey=${API_KEY}`;
 
-  const url = `https://api.geoapify.com/v1/routing?waypoints=${a.lat},${a.lng}|${b.lat},${b.lng}&mode=drive&apiKey=${API_KEY}`;
-
-  const res = await fetch(url);
-  const data = await res.json();
+  const res=await fetch(url);
+  const data=await res.json();
   if(!data.features?.length) return;
 
-  const route = data.features[0];
-  const km = route.properties.distance / 1000;
-
-  distance.textContent = km.toFixed(2);
-  fare.textContent = Math.round(BASE_FARE + km * RATE_PER_KM * SEATER_MULTIPLIER);
-
-  routeLine = L.geoJSON(route).addTo(map);
+  const route=data.features[0];
+  const km=route.properties.distance/1000;
+  distance.textContent=km.toFixed(2);
+  fare.textContent=Math.round(55+km*17*1.3);
+  routeLine=L.geoJSON(route).addTo(map);
 }
 
-/* SEARCH */
+/* SEARCH (NEGROS OCCIDENTAL ONLY) */
 let timer;
 async function searchLocation(q,type){
   clearTimeout(timer);
   if(!q) return;
-  timer = setTimeout(async()=>{
-    const url = `https://api.geoapify.com/v1/geocode/search?text=${q}, Philippines&limit=5&apiKey=${API_KEY}`;
-    const res = await fetch(url);
-    const data = await res.json();
-    const box = document.getElementById(type+"Results");
+  timer=setTimeout(async()=>{
+    const url=`https://api.geoapify.com/v1/geocode/search?text=${q}, Negros Occidental&filter=countrycode:ph&limit=5&apiKey=${API_KEY}`;
+    const res=await fetch(url);
+    const data=await res.json();
+    const box=document.getElementById(type+"Results");
     box.innerHTML="";
     data.features?.forEach(p=>{
-      const d = document.createElement("div");
-      d.textContent = p.properties.formatted;
-      d.onclick = ()=>{
-        const latlng={lat:p.geometry.coordinates[1],lng:p.geometry.coordinates[0]};
-        type==="from"?setFrom(latlng):setTo(latlng);
+      const lat=p.geometry.coordinates[1];
+      const lng=p.geometry.coordinates[0];
+      if(!NEGROS_BOUNDS.contains([lat,lng])) return;
+      const d=document.createElement("div");
+      d.textContent=p.properties.formatted;
+      d.onclick=()=>{
+        type==="from"?setFrom({lat,lng}):setTo({lat,lng});
         box.innerHTML="";
       };
       box.appendChild(d);
@@ -237,8 +239,8 @@ async function searchLocation(q,type){
   },300);
 }
 
-fromInput.oninput = e=>searchLocation(e.target.value,"from");
-toInput.oninput = e=>searchLocation(e.target.value,"to");
+fromInput.oninput=e=>searchLocation(e.target.value,"from");
+toInput.oninput=e=>searchLocation(e.target.value,"to");
 </script>
 </body>
 </html>
